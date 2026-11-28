@@ -1,0 +1,129 @@
+name: Publish signed plugin ZIP
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'top.dzhz.plugin.pkxdt-*.zip'
+      - 'plugin.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-pkxdt
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify ZIP and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import tempfile
+          import zipfile
+          from pathlib import Path
+          import os
+          import shutil
+          
+          PLUGIN_ID = "top.dzhz.plugin.pkxdt"
+          KEY_SHA256 = "290e07a6fb0bcc725924132e436a98f00004e215ae364a328cb1b8ccad55cfb4"
+          MAX_BYTES = 32 * 1024 * 1024
+          
+          def assert_valid(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          
+          def signed_manifest(package):
+              assert_valid(0 < package.stat().st_size <= MAX_BYTES, "ZIP size out of bounds")
+              with zipfile.ZipFile(package) as bundle:
+                  entries = bundle.infolist()
+                  names = {item.filename for item in entries}
+                  assert_valid(len(entries) == len(names) and len(entries) <= 64, "Invalid ZIP entries")
+                  assert_valid(sum(item.file_size for item in entries) <= MAX_BYTES, "Unpacked ZIP too large")
+                  content = bundle.read("dzhz.plugin.json")
+                  manifest = json.loads(content)
+                  assert_valid(manifest["id"] == PLUGIN_ID and manifest["type"] == "dex" and manifest["apiVersion"] == 2,
+                               "Unexpected plugin identity or API")
+                  assert_valid(re.fullmatch(r"0|[1-9][0-9]*", str(manifest["versionCode"]))
+                               and type(manifest["versionCode"]) is int and manifest["versionCode"] > 0, "Invalid versionCode")
+                  assert_valid(re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", manifest["version"]), "Invalid version")
+                  assert_valid(type(manifest["minAppVersionCode"]) is int and manifest["minAppVersionCode"] >= 0,
+                               "Invalid minimum app version")
+                  key = base64.b64decode(manifest["pubkey"], validate=True)
+                  assert_valid(hashlib.sha256(key).hexdigest() == KEY_SHA256, "Unexpected signing key")
+                  signature = base64.b64decode(bundle.read("dzhz.plugin.sig"), validate=True)
+                  with tempfile.TemporaryDirectory() as tmp:
+                      tmp = Path(tmp)
+                      (tmp / "key.der").write_bytes(key)
+                      (tmp / "signature").write_bytes(signature)
+                      (tmp / "manifest").write_bytes(content)
+                      subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", str(tmp / "key.der"),
+                                      "-pubout", "-out", str(tmp / "key.pem")], check=True)
+                      subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(tmp / "key.pem"), "-signature",
+                                      str(tmp / "signature"), str(tmp / "manifest")], check=True, stdout=subprocess.DEVNULL)
+                  files = manifest["files"]
+                  paths = {item["path"] for item in files}
+                  assert_valid(len(paths) == len(files) and paths | {"dzhz.plugin.json", "dzhz.plugin.sig"} == names
+                               and manifest["dex"]["apk"] in paths, "Package file inventory mismatch")
+                  for item in files:
+                      data = bundle.read(item["path"])
+                      assert_valid(len(data) == item["size"] and hashlib.sha256(data).hexdigest() == item["sha256"],
+                                   "Tampered package file")
+              return manifest
+          
+          def gh(*args, check=True):
+              return subprocess.run(["gh", *args], check=check, text=True, capture_output=True)
+          
+          def main():
+              packages = sorted(Path(".").glob(f"{PLUGIN_ID}-*.zip"))
+              if Path("plugin.zip").is_file():
+                  packages.append(Path("plugin.zip"))
+              if not packages:
+                  print("No signed plugin ZIP has been uploaded.")
+                  return
+              candidates = [(signed_manifest(package), package) for package in packages]
+              manifest, package = max(candidates, key=lambda item: item[0]["versionCode"])
+              current_bytes = package.read_bytes()
+              assert_valid(all(other.read_bytes() == current_bytes for m, other in candidates
+                               if m["versionCode"] == manifest["versionCode"]), "Conflicting ZIPs with the same versionCode")
+              tag = "v" + manifest["version"]
+              sha = hashlib.sha256(current_bytes).hexdigest()
+              with tempfile.TemporaryDirectory() as tmp:
+                  asset = Path(tmp) / "plugin.zip"
+                  current = gh("release", "view", tag, "--json", "assets,isDraft,isPrerelease", check=False)
+                  if current.returncode == 0:
+                      previous = json.loads(current.stdout)
+                      if any(item["name"] == "plugin.zip" for item in previous["assets"]):
+                          gh("release", "download", tag, "--pattern", "plugin.zip", "--dir", tmp)
+                          assert_valid(asset.read_bytes() == current_bytes, f"{tag} already points to a different ZIP; bump the version")
+                      else:
+                          assert_valid(previous["isDraft"], f"{tag} has already been published without the expected asset")
+                          shutil.copyfile(package, asset)
+                          gh("release", "upload", tag, str(asset))
+                      if previous["isDraft"]:
+                          print(gh("release", "edit", tag, "--draft=false", "--prerelease=false", "--latest").stdout)
+                      else:
+                          assert_valid(not previous["isPrerelease"], f"{tag} is marked as a prerelease")
+                          print(f"{tag} is already published with the same ZIP.")
+                      return
+                  shutil.copyfile(package, asset)
+                  command = ["gh", "release", "create", tag, str(asset), "--target", os.environ["GITHUB_SHA"], "--latest",
+                             "--title", f"彭康资料库 {manifest['version']}",
+                             "--notes", f"岱宗盒子签名插件包。版本代码 {manifest['versionCode']}。\n\nZIP SHA-256: {sha}"]
+                  subprocess.run(command, check=True)
+          
+          if __name__ == "__main__":
+              main()
+          PY
