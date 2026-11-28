@@ -23,7 +23,7 @@
 
 1. 使用原签名私钥打包，更新版本号并递增 `versionCode`。
 2. 将 `top.dzhz.plugin.pkxdt-<版本>.zip` 上传到仓库 `main` 分支根目录。[上传版本包](https://github.com/guoqiang-sourse/dzhz-plugin-pkxdt/upload/main)
-3. GitHub Actions 验签后发布对应的 Release，附件名为 `plugin.zip`。官方市场每 10 分钟检查一次新 Release，部署后可在客户端刷新看到更新。[发版记录](https://github.com/guoqiang-sourse/dzhz-plugin-pkxdt/actions/workflows/publish-pkxdt.yml)
+3. GitHub Actions 验签后发布对应的 Release，附件名为 `plugin.zip`。需要同步到在线市场时，在服务器仓库的 Actions 打开「Sync Pengkang plugin market」，选择「Run workflow」。部署后可在盒子里刷新看到更新。[发版记录](https://github.com/guoqiang-sourse/dzhz-plugin-pkxdt/actions/workflows/publish-pkxdt.yml)
 
 ## 作者与资料来源
 
