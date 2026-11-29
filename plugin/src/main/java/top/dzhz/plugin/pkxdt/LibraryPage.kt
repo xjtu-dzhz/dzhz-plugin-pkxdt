@@ -17,6 +17,7 @@ import com.xjtu.toolbox.plugin.api.UiDividerNode
 import com.xjtu.toolbox.plugin.api.UiEmptyNode
 import com.xjtu.toolbox.plugin.api.UiFieldNode
 import com.xjtu.toolbox.plugin.api.UiGridNode
+import com.xjtu.toolbox.plugin.api.UiIconButtonNode
 import com.xjtu.toolbox.plugin.api.UiIconNode
 import com.xjtu.toolbox.plugin.api.UiImageNode
 import com.xjtu.toolbox.plugin.api.UiLoadingNode
@@ -232,16 +233,23 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     private fun fileRow(file: PkxdtApi.File): UiNode {
         val details = listOf(file.sizeLabel, file.dateLabel, if (searchQuery.isNotEmpty()) file.path else "")
             .filter(String::isNotBlank).joinToString(" · ")
-        val available = (catalogWidthDp() - if (file.hasDownload) 44 else 32).coerceAtLeast(150)
+        val available = (catalogWidthDp() - if (file.hasDownload) 48 else 32).coerceAtLeast(150)
         val badgeSize = if (listView) 30 else 40
-        val iconSize = 36
+        // 图标按钮固定 40dp 宽（40dp 触控区），比原来那个文字图标宽 4dp
+        val iconSize = 40
         val badgeRatio = badgeSize.toFloat() / available
         val iconRatio = if (file.hasDownload) iconSize.toFloat() / available else 0f
         val downloadIcon = when (file.id) {
             in activeDownloads -> "time"
             in saved -> "check"
-            in failedDownloads -> "warning"
+            in failedDownloads -> "refresh"
             else -> "download"
+        }
+        val downloadLabel = when (downloadIcon) {
+            "time" -> "正在下载"
+            "check" -> "打开已下载的文件"
+            "refresh" -> "重试下载"
+            else -> "下载原文件"
         }
         return UiCardNode(UiRowNode(buildList {
             val mark = LibraryBadges.file(file.extension)
@@ -264,16 +272,11 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
             ), spacingDp = 5)))
             if (file.hasDownload) {
                 add(UiWeightNode(iconRatio, UiRowNode(listOf(
-                    UiTextNode(
-                        when (downloadIcon) {
-                            "time" -> "…"
-                            "check" -> "✓"
-                            "warning" -> "↻"
-                            else -> "↓"
-                        },
-                        UiTextStyle.Title,
-                        color = if (file.id in activeDownloads) UiTextColor.Secondary else UiTextColor.Primary,
-                        actionId = if (file.id in activeDownloads) "" else "save:${file.id}",
+                    UiIconButtonNode(
+                        name = downloadIcon,
+                        actionId = "save:${file.id}",
+                        enabled = file.id !in activeDownloads,
+                        description = downloadLabel,
                     ),
                 ), horizontal = UiAlign.Center)))
             }
