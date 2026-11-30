@@ -13,9 +13,9 @@ import kotlin.math.roundToInt
 
 internal class LibraryPdf(private val context: Context) {
     private val cache = File(context.cacheDir, "plugin-pkxdt-pdf")
-    private val displayWidthDp get() = (context.resources.configuration.screenWidthDp - 32).coerceAtLeast(200)
-
-    data class Preview(val url: String, val heightDp: Int, val page: Int, val count: Int)
+    data class Preview(val url: String, val aspectRatio: Double, val page: Int, val count: Int) {
+        fun heightDp(widthDp: Int): Int = (widthDp * aspectRatio).roundToInt().coerceAtLeast(1)
+    }
 
     fun render(file: PkxdtApi.File, page: Int): Preview {
         if (file.size > MAX_PREVIEW_BYTES) throw IOException("文件较大，请下载后打开")
@@ -45,8 +45,7 @@ internal class LibraryPdf(private val context: Context) {
             document.openPage(page).use { sheet ->
                 val width = 960
                 val desiredRatio = sheet.height.toDouble() / sheet.width.coerceAtLeast(1)
-                val heightDp = (displayWidthDp * desiredRatio).roundToInt().coerceIn(140, 1600)
-                val height = (width * (heightDp.toDouble() / displayWidthDp)).roundToInt().coerceAtLeast(1)
+                val height = (width * desiredRatio).roundToInt().coerceIn(140, 2400)
                 val scale = minOf(width.toFloat() / sheet.width, height.toFloat() / sheet.height)
                 val transform = Matrix().apply {
                     setScale(scale, scale)
@@ -68,7 +67,7 @@ internal class LibraryPdf(private val context: Context) {
                 }
                 cache.listFiles().orEmpty().filter { it.extension == "jpg" && it != image }
                     .sortedByDescending { it.lastModified() }.drop(7).forEach { it.delete() }
-                Preview(Uri.fromFile(image).toString(), heightDp, page, document.pageCount)
+                Preview(Uri.fromFile(image).toString(), height.toDouble() / width, page, document.pageCount)
             }
         }
     }

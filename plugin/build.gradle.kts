@@ -14,8 +14,8 @@ android {
         applicationId = "top.dzhz.plugin.pkxdt"
         minSdk = 31
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.2"
+        versionCode = 7
+        versionName = "1.2.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

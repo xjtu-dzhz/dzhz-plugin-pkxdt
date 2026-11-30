@@ -26,15 +26,18 @@ internal class LibraryWindowBack(private val packageName: String) {
         }
         detach()
 
-        val window = WindowInspector.getGlobalWindowViews().asReversed().firstNotNullOfOrNull { root ->
-            if (!root.isAttachedToWindow || !root.hasWindowFocus()) return@firstNotNullOfOrNull null
-            findActivity(root)?.takeIf { it.packageName == packageName && it.window.decorView === root }?.window
-        } ?: return
+        val window = hostWindow(requireFocus = true) ?: return
         val previous = window.callback ?: return
         val replacement = Binding(window, previous, onBack)
         window.callback = replacement
         binding = replacement
     }
+
+    fun hostWindow(requireFocus: Boolean = false): Window? =
+        WindowInspector.getGlobalWindowViews().asReversed().firstNotNullOfOrNull { root ->
+            if (!root.isAttachedToWindow || (requireFocus && !root.hasWindowFocus())) return@firstNotNullOfOrNull null
+            findActivity(root)?.takeIf { it.packageName == packageName && it.window.decorView === root }?.window
+        }
 
     private fun detach() {
         val current = binding ?: return

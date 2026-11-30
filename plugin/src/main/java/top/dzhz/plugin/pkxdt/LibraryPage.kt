@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.animation.DecelerateInterpolator
 import com.xjtu.toolbox.plugin.api.PluginContext
 import com.xjtu.toolbox.plugin.api.PluginPage
@@ -34,6 +35,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     private val main = Handler(Looper.getMainLooper())
@@ -46,6 +48,11 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
 
     private val windowBack = LibraryWindowBack(context.applicationContext.packageName)
     private var pageResumed = false
+    private var windowView: View? = null
+    private var layout = LibraryLayout.fromWindow(0, 0, 0)
+    private val windowLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        updateLayout(view)
+    }
     private var folderPath = emptyList<PkxdtApi.Crumb>()
     private val folderId get() = folderPath.lastOrNull()?.id
     private var sort = PkxdtApi.Sort.Default
@@ -98,12 +105,34 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
 
     override fun onResume() {
         pageResumed = true
+        val view = windowBack.hostWindow(requireFocus = true)?.decorView ?: windowBack.hostWindow()?.decorView
+        windowView = view
+        view?.addOnLayoutChangeListener(windowLayoutListener)
+        updateLayout(view)
         updateBackBinding()
     }
 
     override fun onPause() {
         pageResumed = false
+        windowView?.removeOnLayoutChangeListener(windowLayoutListener)
+        windowView = null
         windowBack.update(null)
+    }
+
+    private fun updateLayout(view: View?) {
+        val resources = view?.resources ?: context.applicationContext.resources
+        val configuration = resources.configuration
+        val density = resources.displayMetrics.density
+        val width = view?.width?.takeIf { it > 0 }?.let { (it / density).roundToInt() }
+            ?: configuration.screenWidthDp
+        val height = view?.height?.takeIf { it > 0 }?.let { (it / density).roundToInt() }
+            ?: configuration.screenHeightDp
+        val updated = LibraryLayout.fromWindow(width, height, configuration.smallestScreenWidthDp)
+        if (updated == layout) return
+        if (layout.wide && !updated.wide) clearPreview()
+        layout = updated
+        invalidate()
+        updateBackBinding()
     }
 
     override fun onStop() {
@@ -120,7 +149,17 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
 
     override fun render(): UiNode = when {
         showDownloads -> UiColumnNode(downloadHistory(), spacingDp = 12)
-        selected != null -> UiColumnNode(fileDetails(checkNotNull(selected)), spacingDp = 12)
+        layout.wide -> UiRowNode(
+            listOf(
+                UiWeightNode(1f, UiColumnNode(library(), spacingDp = 10)),
+                UiWeightNode(1f, selected?.let { file ->
+                    UiColumnNode(fileDetails(file, inline = true), spacingDp = 12)
+                } ?: UiCardNode(UiEmptyNode("选择一个文件", "在左侧点开文件，即可查看详情或预览 PDF"))),
+            ),
+            spacingDp = LibraryLayout.PANE_GAP_DP,
+            vertical = UiAlign.Start,
+        )
+        selected != null -> UiColumnNode(fileDetails(checkNotNull(selected), inline = false), spacingDp = 12)
         else -> UiColumnNode(library(), spacingDp = 10)
     }
 
@@ -208,9 +247,6 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
             if (index == 0) listOf(row) else listOf(UiDividerNode(), row)
         }, spacingDp = 0), paddingDp = 0)
 
-    private fun catalogWidthDp() =
-        (context.applicationContext.resources.configuration.screenWidthDp - 32).coerceAtLeast(200)
-
     private fun badgeNode(badge: LibraryBadges.Badge, size: Int): UiNode {
         val url = badgeImages[badge]
         return if (url == null) {
@@ -221,7 +257,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     }
 
     private fun folderTile(folder: PkxdtApi.Folder): UiNode {
-        val available = if (listView) catalogWidthDp() - 35 else (catalogWidthDp() - 10) / 2 - 34
+        val available = if (listView) layout.paneWidthDp - 35 else (layout.paneWidthDp - 10) / 2 - 34
         val size = if (listView) 30 else 36
         val ratio = (size.toFloat() / available).coerceIn(0.03f, 0.41f)
         return UiCardNode(UiRowNode(listOf(
@@ -233,7 +269,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     private fun fileRow(file: PkxdtApi.File): UiNode {
         val details = listOf(file.sizeLabel, file.dateLabel, if (searchQuery.isNotEmpty()) file.path else "")
             .filter(String::isNotBlank).joinToString(" · ")
-        val available = (catalogWidthDp() - if (file.hasDownload) 48 else 32).coerceAtLeast(150)
+        val available = (layout.paneWidthDp - if (file.hasDownload) 48 else 32).coerceAtLeast(150)
         val badgeSize = if (listView) 30 else 40
         // 图标按钮固定 40dp 宽（40dp 触控区），比原来那个文字图标宽 4dp
         val iconSize = 40
@@ -258,7 +294,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
             } else {
                 badgeNode(mark, badgeSize)
             }))
-            val compact = listView && searchQuery.isEmpty() && catalogWidthDp() >= 286
+            val compact = listView && searchQuery.isEmpty() && layout.paneWidthDp >= 286
             val infoWeight = if (compact) (106f / available).coerceAtMost(0.37f) else 0f
             add(UiWeightNode(1f - badgeRatio - iconRatio - infoWeight, UiColumnNode(buildList {
                 add(UiTextNode(file.name, maxLines = if (listView) 1 else 2))
@@ -272,12 +308,26 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
             ), spacingDp = 5)))
             if (file.hasDownload) {
                 add(UiWeightNode(iconRatio, UiRowNode(listOf(
-                    UiIconButtonNode(
-                        name = downloadIcon,
-                        actionId = "save:${file.id}",
-                        enabled = file.id !in activeDownloads,
-                        description = downloadLabel,
-                    ),
+                    if (context.appVersionCode >= 102) {
+                        UiIconButtonNode(
+                            name = downloadIcon,
+                            actionId = "save:${file.id}",
+                            enabled = file.id !in activeDownloads,
+                            description = downloadLabel,
+                        )
+                    } else {
+                        UiTextNode(
+                            when (downloadIcon) {
+                                "time" -> "…"
+                                "check" -> "✓"
+                                "refresh" -> "↻"
+                                else -> "↓"
+                            },
+                            UiTextStyle.Title,
+                            color = if (file.id in activeDownloads) UiTextColor.Secondary else UiTextColor.Primary,
+                            actionId = if (file.id in activeDownloads) "" else "save:${file.id}",
+                        )
+                    },
                 ), horizontal = UiAlign.Center)))
             }
         }, spacingDp = 11), actionId = "file:${file.id}", paddingDp = if (listView) 8 else 11)
@@ -290,8 +340,8 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
         else -> 0xFFD97777.toInt()
     }
 
-    private fun fileDetails(file: PkxdtApi.File): List<UiNode> = buildList {
-        add(link("‹ 返回列表", "back"))
+    private fun fileDetails(file: PkxdtApi.File, inline: Boolean): List<UiNode> = buildList {
+        add(if (inline) link("关闭预览", "close_preview") else link("‹ 返回列表", "back"))
         add(UiCardNode(UiColumnNode(buildList {
             add(UiTextNode(file.name, UiTextStyle.Section, bold = true))
             val meta = listOf(file.extension, file.sizeLabel).filter(String::isNotBlank).joinToString(" · ")
@@ -318,7 +368,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
                         UiTextNode("第 ${image.page + 1} / ${image.count} 页", UiTextStyle.Caption, secondary = true),
                         UiButtonNode("下一页", "pdf_next", UiButtonStyle.Plain, enabled = image.page + 1 < image.count),
                     ), horizontal = UiAlign.Center))
-                    add(UiImageNode(image.url, image.heightDp))
+                    add(UiImageNode(image.url, image.heightDp(layout.paneWidthDp)))
                 }
             }
         } else {
@@ -381,6 +431,10 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
                 invalidate()
             }
             "back" -> goBack()
+            "close_preview" -> {
+                clearPreview()
+                invalidate()
+            }
             "folder" -> chooseFolder(id)
             "sort" -> PkxdtApi.Sort.entries.firstOrNull { it.name == id }?.let(::changeSort)
             "toggle_layout" -> {
@@ -415,6 +469,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
             invalidate()
             return
         }
+        clearPreview()
         searchQuery = query
         page = 1
         loadCatalog()
@@ -437,6 +492,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
 
     private fun openFolder(path: List<PkxdtApi.Crumb>) {
         main.removeCallbacks(runSearch)
+        clearPreview()
         folderPath = path
         queryInput = ""
         searchQuery = ""
@@ -459,10 +515,8 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
                 showDownloads = false
                 invalidate()
             }
-            selected != null -> {
-                selected = null
-                stopPreview()
-                preview = null
+            selected != null && !layout.wide -> {
+                clearPreview()
                 animateCatalog()
             }
             queryInput.isNotEmpty() || searchQuery.isNotEmpty() -> {
@@ -477,7 +531,8 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     }
 
     private fun updateBackBinding() {
-        val nested = showDownloads || selected != null || searchQuery.isNotEmpty() || queryInput.isNotEmpty() || folderPath.isNotEmpty()
+        val nested = showDownloads || (!layout.wide && selected != null) ||
+            searchQuery.isNotEmpty() || queryInput.isNotEmpty() || folderPath.isNotEmpty()
         windowBack.update(if (pageResumed && nested) ::goBack else null)
     }
 
@@ -535,11 +590,19 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
     }
 
     private fun openFile(file: PkxdtApi.File) {
-        main.removeCallbacks(runSearch)
+        if (!layout.wide) main.removeCallbacks(runSearch)
+        clearPreview()
         selected = file
+        if (file.isPdf) loadPreview(0) else invalidate()
+    }
+
+    private fun clearPreview() {
+        if (selected == null) return
+        stopPreview()
+        selected = null
         preview = null
         previewError = null
-        if (file.isPdf) loadPreview(0) else invalidate()
+        previewIndex = 0
     }
 
     private fun stopPreview() {
