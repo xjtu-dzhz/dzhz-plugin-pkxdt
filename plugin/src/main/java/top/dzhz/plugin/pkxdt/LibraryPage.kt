@@ -165,6 +165,7 @@ internal class LibraryPage(private val context: PluginContext) : PluginPage() {
 
     private fun library(): List<UiNode> = buildList {
         val data = listing
+        add(UiTextNode("资料来源：彭康学导团", UiTextStyle.Caption, secondary = true))
         add(UiFieldNode("搜课件、历年卷、笔记…", queryInput, "query"))
         if (searchQuery.isEmpty()) {
             add(UiRowNode(PkxdtApi.Sort.entries.map { option ->

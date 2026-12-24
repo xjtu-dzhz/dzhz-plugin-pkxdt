@@ -6,7 +6,14 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.os.ProxyFileDescriptorCallback
+import android.os.storage.StorageManager
+import android.system.ErrnoException
+import android.system.OsConstants
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -18,27 +25,27 @@ internal class LibraryPdf(private val context: Context) {
     }
 
     fun render(file: PkxdtApi.File, page: Int): Preview {
-        if (file.size > MAX_PREVIEW_BYTES) throw IOException("文件较大，请下载后打开")
         if (!cache.isDirectory && !cache.mkdirs()) throw IOException("无法创建预览缓存")
-        val source = File(cache, "${file.id}-${file.updatedAt.hashCode()}.pdf")
-        if (!source.isFile) {
-            val partial = File.createTempFile("source-", ".tmp", cache)
+        val revision = file.updatedAt.ifBlank { (System.currentTimeMillis() / 86_400_000).toString() }
+        val owner = Thread.currentThread()
+        val source = PdfRangeSource(cache, "${file.id}:$revision:${file.size}", file.size,
+            renewTicket = { PkxdtApi.previewTicket(file) }, cancelled = { owner.isInterrupted })
+        return PreviewDescriptor(context, source).use { preview ->
             try {
-                partial.outputStream().use { LibraryTransfer.copy(file, it, preview = true) }
-                if (!partial.renameTo(source)) throw IOException("无法保存预览缓存")
-                cache.listFiles().orEmpty().filter { it.extension == "pdf" && it != source }.forEach { it.delete() }
-            } finally {
-                partial.delete()
+                renderPage(preview, page)
+            } catch (error: Exception) {
+                throw preview.readError ?: error
             }
         }
+    }
 
-        val descriptor = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+    private fun renderPage(preview: PreviewDescriptor, page: Int): Preview {
+        val descriptor = preview.open()
         val renderer = try {
             PdfRenderer(descriptor)
-        } catch (e: Exception) {
+        } catch (error: Exception) {
             descriptor.close()
-            source.delete()
-            throw e
+            throw error
         }
         return renderer.use { document ->
             if (page !in 0 until document.pageCount) throw IOException("PDF 没有可显示的页面")
@@ -56,6 +63,7 @@ internal class LibraryPdf(private val context: Context) {
                 try {
                     bitmap.eraseColor(Color.WHITE)
                     sheet.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    preview.readError?.let { throw it }
                     image.outputStream().use {
                         if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) throw IOException("无法生成预览页")
                     }
@@ -72,7 +80,41 @@ internal class LibraryPdf(private val context: Context) {
         }
     }
 
-    companion object {
-        const val MAX_PREVIEW_BYTES = 96L * 1024 * 1024
+    private class PreviewDescriptor(
+        private val context: Context,
+        private val source: PdfRangeSource,
+    ) : ProxyFileDescriptorCallback(), Closeable {
+        private val worker = HandlerThread("pkxdt-pdf-range").apply { start() }
+        @Volatile var readError: Exception? = null
+            private set
+
+        fun open(): ParcelFileDescriptor {
+            val storage = context.getSystemService(StorageManager::class.java)
+                ?: throw IOException("系统无法打开 PDF 预览")
+            return storage.openProxyFileDescriptor(
+                ParcelFileDescriptor.MODE_READ_ONLY, this, Handler(worker.looper),
+            )
+        }
+
+        override fun onGetSize(): Long = fileAccess("size", source::size)
+
+        override fun onRead(offset: Long, size: Int, data: ByteArray): Int =
+            fileAccess("read") { source.read(offset, size, data) }
+
+        private fun <T> fileAccess(operation: String, read: () -> T): T {
+            if (readError != null) throw ErrnoException(operation, OsConstants.EIO)
+            return try {
+                read()
+            } catch (error: Exception) {
+                readError = error
+                throw ErrnoException(operation, OsConstants.EIO)
+            }
+        }
+
+        override fun onRelease() = Unit
+
+        override fun close() {
+            worker.quitSafely()
+        }
     }
 }
