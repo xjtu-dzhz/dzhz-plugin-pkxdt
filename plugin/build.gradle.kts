@@ -14,8 +14,8 @@ android {
         applicationId = "top.dzhz.plugin.pkxdt"
         minSdk = 31
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.2.4"
+        versionCode = 9
+        versionName = "1.2.5"
     }
     buildFeatures {
         buildConfig = true
