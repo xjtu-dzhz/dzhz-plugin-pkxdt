@@ -3,7 +3,6 @@ package top.dzhz.plugin.pkxdt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.text.Collator
@@ -53,7 +52,6 @@ internal object PkxdtApi {
         val webUrl get() = "$SITE/files/$id"
         val downloadUrl get() = "$SITE$API/files/$id/download"
 
-        val previewUrl get() = "$SITE$API/files/$id/preview"
         val extension get() = name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(8)
         val isPdf get() = previewKind == "pdf" || mime.equals("application/pdf", ignoreCase = true)
 
@@ -79,7 +77,7 @@ internal object PkxdtApi {
         val order = if (descending) "desc" else "asc"
         val sortQuery = if (sort == Sort.Default) "" else "&sort=${sort.field}&order=$order"
         val files = if (folderId == null) null else get("$path/files?page=$page&limit=$PAGE_SIZE$sortQuery")
-        val folders = sortFolders(directory.getJSONArray("folders").objects().map(::folder), sort, descending)
+        val folders = sortFolders(visibleFolders(directory.getJSONArray("folders").objects().map(::folder)), sort, descending)
         return Listing(
             breadcrumbs = directory.optJSONArray("breadcrumb").objects().map(::crumb),
             folders = folders,
@@ -92,7 +90,7 @@ internal object PkxdtApi {
         val encoded = URLEncoder.encode(query, Charsets.UTF_8.name())
         val result = get("$API/search?q=$encoded&page=$page&limit=$PAGE_SIZE")
         return Listing(
-            folders = if (page == 1) result.optJSONArray("folders").objects().map(::folder) else emptyList(),
+            folders = if (page == 1) visibleFolders(result.optJSONArray("folders").objects().map(::folder)) else emptyList(),
             files = result.getJSONArray("data").objects().map(::file),
             totalPages = totalPages(result),
         )
@@ -146,20 +144,24 @@ internal object PkxdtApi {
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
-    private fun get(path: String): JSONObject {
-        val connection = URI.create(SITE + path).toURL().openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Accept", "application/json")
+    // The API count includes descendants. A missing count (-1) is still unknown.
+    internal fun visibleFolders(folders: List<Folder>) = folders.filter { it.fileCount != 0 }
+
+    fun previewTicket(file: File): URI {
+        val url = get("$API/files/${file.id}/preview/ticket").getJSONObject("data").getString("url")
+        return try {
+            URI.create(SITE).resolve(url)
+        } catch (_: IllegalArgumentException) {
+            throw IOException("资料库返回了无效的预览链接")
+        }
+    }
+
+    private fun get(path: String): JSONObject =
+        PkxdtHttp.request(URI.create(SITE + path), accept = "application/json", followRedirects = false) { connection ->
             val status = connection.responseCode
             if (status !in 200..299) {
                 throw IOException(if (status == 429) "请求过于频繁，请稍后重试" else "资料库暂不可用（HTTP $status）")
             }
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
-        } finally {
-            connection.disconnect()
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
         }
-    }
 }

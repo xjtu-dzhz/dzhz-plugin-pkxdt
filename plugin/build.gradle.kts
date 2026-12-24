@@ -17,6 +17,9 @@ android {
         versionCode = 8
         versionName = "1.2.4"
     }
+    buildFeatures {
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -30,4 +33,5 @@ android {
 
 dependencies {
     implementation(project(":plugin-api"))
+    testImplementation("junit:junit:4.13.2")
 }

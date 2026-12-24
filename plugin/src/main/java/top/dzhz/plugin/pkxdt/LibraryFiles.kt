@@ -10,7 +10,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Locale
 
@@ -94,67 +93,42 @@ internal class LibraryDownloads(context: PluginContext) {
 }
 
 internal object LibraryTransfer {
-    fun copy(file: PkxdtApi.File, output: OutputStream, preview: Boolean = false): Long {
-        var target = URI.create(if (preview) file.previewUrl else file.downloadUrl)
-        repeat(6) {
-            if (Thread.currentThread().isInterrupted) throw IOException("已取消")
-            if (target.scheme != "https" || target.host == null || target.userInfo != null) {
-                throw IOException("资料库返回了无效的文件链接")
+    fun copy(file: PkxdtApi.File, output: OutputStream): Long =
+        PkxdtHttp.request(URI.create(file.downloadUrl)) { connection ->
+            val status = connection.responseCode
+            if (status != 200) throw IOException("资料库未能提供文件（HTTP $status）")
+            val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+            val expectedMime = file.mime.substringBefore(';').trim().lowercase(Locale.ROOT)
+            if (contentType == "text/html" && expectedMime != "text/html") {
+                throw IOException("资料库返回了网页，文件未保存")
             }
-            val connection = target.toURL().openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 12_000
-                connection.readTimeout = 30_000
-                connection.setRequestProperty("Accept-Encoding", "identity")
-                val status = connection.responseCode
-                if (status in setOf(301, 302, 303, 307, 308)) {
-                    val next = connection.getHeaderField("Location")
-                        ?: throw IOException("资料库返回了无效的文件链接")
-                    target = target.resolve(next)
-                } else {
-                    if (status != 200) throw IOException("资料库未能提供文件（HTTP $status）")
-                    val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
-                    val expectedMime = file.mime.substringBefore(';').trim().lowercase(Locale.ROOT)
-                    if (contentType == "text/html" && expectedMime != "text/html") {
-                        throw IOException("资料库返回了网页，文件未保存")
-                    }
-                    val headerLength = connection.contentLengthLong
-                    if (preview && headerLength > LibraryPdf.MAX_PREVIEW_BYTES) throw IOException("文件较大，请下载后打开")
-                    return connection.inputStream.use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        val head = ByteArray(1024)
-                        var headSize = 0
-                        while (headSize < head.size) {
-                            val read = input.read(head, headSize, head.size - headSize)
-                            if (read < 0) break
-                            headSize += read
-                        }
-                        val isPdf = preview || file.isPdf
-                        if (isPdf && !String(head, 0, headSize, Charsets.ISO_8859_1).contains("%PDF-")) {
-                            throw IOException("资料库返回的内容不是 PDF")
-                        }
-                        output.write(head, 0, headSize)
-                        var bytes = headSize.toLong()
-                        while (true) {
-                            if (Thread.currentThread().isInterrupted) throw IOException("已取消")
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            bytes += read
-                            if (preview && bytes > LibraryPdf.MAX_PREVIEW_BYTES) throw IOException("文件较大，请下载后打开")
-                            output.write(buffer, 0, read)
-                        }
-                        val expectedLength = headerLength.takeIf { it >= 0 } ?: file.size
-                        if (bytes <= 0 || (expectedLength > 0 && bytes != expectedLength)) {
-                            throw IOException("文件未完整接收，请重试")
-                        }
-                        bytes
-                    }
+            val headerLength = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                val head = ByteArray(1024)
+                var headSize = 0
+                while (headSize < head.size) {
+                    val read = input.read(head, headSize, head.size - headSize)
+                    if (read < 0) break
+                    headSize += read
                 }
-            } finally {
-                connection.disconnect()
+                if (file.isPdf && !String(head, 0, headSize, Charsets.ISO_8859_1).contains("%PDF-")) {
+                    throw IOException("资料库返回的内容不是 PDF")
+                }
+                output.write(head, 0, headSize)
+                var bytes = headSize.toLong()
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw IOException("已取消")
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    bytes += read
+                    output.write(buffer, 0, read)
+                }
+                val expectedLength = headerLength.takeIf { it >= 0 } ?: file.size
+                if (bytes <= 0 || (expectedLength > 0 && bytes != expectedLength)) {
+                    throw IOException("文件未完整接收，请重试")
+                }
+                bytes
             }
         }
-        throw IOException("文件链接跳转次数过多")
-    }
 }

@@ -1,13 +1,13 @@
 # 岱宗盒子 · 彭康资料库插件
 
-给 [岱宗盒子](https://github.com/xjtu-dzhz/dzhz) 做的 Android DEX 插件，用来浏览 [彭康学导团资料库](https://v2.pkxdt.cn/)。页面由宿主渲染，插件通过公开接口读取目录和文件。
+给 [岱宗盒子](https://github.com/xjtu-dzhz/dzhz) 做的 Android DEX 插件，用来浏览课程资料。资料来源为 [彭康学导团](https://v2.pkxdt.cn/)。页面由宿主渲染，插件通过公开接口读取目录和文件。
 
 [下载最新版](https://github.com/xjtu-dzhz/dzhz-plugin-pkxdt/releases/latest) · [插件发布帖](https://github.com/xjtu-dzhz/dzhz/discussions/615)
 
 ## 功能
 
 - 按目录浏览课程资料，支持搜索、卡片与列表视图，以及按名称、时间或大小排序。
-- 在盒子里逐页预览 PDF，也可以下载原文件。支持在平板和展开的折叠屏上左侧浏览资料、右侧查看预览。
+- 在盒子里逐页预览 PDF，按需读取并缓存文件片段，也可以下载原文件。支持在平板和展开的折叠屏上左侧浏览资料、右侧查看预览。
 - 从插件的「下载记录」查看已下载文件。文件保存在 `Download/XJTUToolBox`，名称以 `【彭康学导团】` 开头。
 - 打开插件后，点右上角的加号，就能把「彭康资料库」加到盒子首页。
 
@@ -16,7 +16,9 @@
 ```text
 plugin/src/main/java/top/dzhz/plugin/pkxdt/
 ├── PkxdtPlugin.kt        插件入口
-├── PkxdtApi.kt           资料库目录与搜索接口
+├── PkxdtApi.kt           目录、搜索与预览票据
+├── PkxdtHttp.kt          请求和文件传输
+├── PdfRangeSource.kt     PDF 分块读取与缓存
 ├── LibraryPage.kt        目录、搜索和导航
 ├── LibraryBadges.kt      文件类型和图标
 ├── LibraryFiles.kt       文件下载和下载记录

@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "top.dzhz.plugin.pkxdt",
   "name": "彭康资料库",
-  "summary": "浏览、搜索和下载彭康学导团的课程资料",
+  "summary": "浏览、搜索和下载课程资料",
   "version": "1.2.4",
   "versionCode": 8,
   "minAppVersionCode": 101,
